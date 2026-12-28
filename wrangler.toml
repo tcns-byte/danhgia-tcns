@@ -1,0 +1,12 @@
+name = "danhgia-tcns"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+keep_vars = true   # giữ các biến đã đặt trên trang Cloudflare mỗi khi triển khai lại
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# Hai giá trị bí mật, đặt trong Cloudflare (Settings > Variables and Secrets), không ghi vào đây:
+#   GAS_URL   : địa chỉ web app của Apps Script, kết thúc bằng /exec
+#   PROXY_KEY : trùng với Script Property PROXY_KEY
