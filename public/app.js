@@ -317,12 +317,12 @@
   const khopNgay = (x, tu, den) => (!tu || x.den >= tu) && (!den || x.tu <= den);
 
   /** Bảng đơn; trên điện thoại mỗi dòng tự thành một thẻ */
-  function bangDon(ds, nguoi, nut, rong) {
+  function bangDon(ds, nguoi, nut, rong, cung) {
     if (!ds.length) return `<div class="the"><p class="phu">${rong}</p></div>`;
-    return `<div class="cuon thanh-the"><table><thead><tr><th>Mã đơn</th>${nguoi ? '<th>Nhân viên</th>' : ''}<th>Từ ngày</th><th>Đến ngày</th><th>Số ngày</th><th>Lý do</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>${ds.map(x => `<tr>
+    return `<div class="cuon thanh-the"><table><thead><tr><th>Mã đơn</th>${nguoi ? '<th>Nhân viên</th>' : ''}<th>Từ ngày</th><th>Đến ngày</th><th>Số ngày</th><th>Lý do</th><th>${cung ? 'Người khác nghỉ cùng ngày' : 'Trạng thái'}</th><th>Thao tác</th></tr></thead><tbody>${ds.map(x => `<tr>
       <td data-ten="Mã đơn" class="phu nho">${esc(x.id)}</td>${nguoi ? `<td data-ten="Nhân viên"><div><b>${esc(x.hoTen)}</b><div class="phu nho">${esc(x.donVi)}</div></div></td>` : ''}
       <td data-ten="Từ ngày" class="so">${ngay(x.tu)}</td><td data-ten="Đến ngày" class="so">${ngay(x.den)}</td><td data-ten="Số ngày" class="dam">${soNgayChu(x)}</td><td data-ten="Lý do"><div class="mot-dong">${esc(x.lyDo)}</div></td>
-      <td data-ten="Trạng thái"><div>${npTT(x)}${x.traPhep ? `<div class="nho ${traCho(x) ? 'nhan-tt v' : 'phu'}">${TRA_TT[x.traPhep.tt]}</div>` : ''}</div></td>
+      ${cung ? `<td class="cung ${x.trung ? x.trung.lop : ''}" data-ten="">${x.trung ? x.trung.chu : ''}</td>` : `<td data-ten="Trạng thái"><div>${npTT(x)}${x.traPhep ? `<div class="nho ${traCho(x) ? 'nhan-tt v' : 'phu'}">${TRA_TT[x.traPhep.tt]}</div>` : ''}</div></td>`}
       <td data-ten="" class="thao-tac"><div class="nhom">${nut(x).map(([viec, ten, lop]) => `<button class="${lop || ''}" data-viec="${viec}" data-id="${esc(x.id)}">${ten}</button>`).join('')}</div></td></tr>`).join('')}</tbody></table></div>`;
   }
 
@@ -355,7 +355,7 @@
     if (!v) moHop(`<h2>Chi tiết đơn nghỉ</h2>${than}`);
     else {
       const doi = v[4] === 'tralai' && x.trangThai !== 'DA_DUYET' ? null : v[4];
-      moHop(`<h2>${v[0]}</h2>${than}<div class="o"><label for="f-ghiChu">${v[1]}</label><textarea id="f-ghiChu" name="ghiChu"${v[2] ? ' required' : ''}></textarea></div>${doi ? `<button type="button" class="chu" data-doi>Chuyển sang: ${VIEC[doi][3]}</button>` : ''}`,
+      moHop(`<h2>${v[0]}</h2>${viec === 'duyet' && x.trung ? `<div class="khung cung ${x.trung.lop}"><div>${x.trung.chu}</div></div>` : ''}${than}<div class="o"><label for="f-ghiChu">${v[1]}</label><textarea id="f-ghiChu" name="ghiChu"${v[2] ? ' required' : ''}></textarea></div>${doi ? `<button type="button" class="chu" data-doi>Chuyển sang: ${VIEC[doi][3]}</button>` : ''}`,
         async f => { await goi(v[5], { id: x.id, dongY: v[6], ghiChu: f.ghiChu }); bao(v[7]); veTrang(true); }, v[3], v[6] ? '' : 'nguy');
       if (doi) $('[data-doi]', hop).onclick = () => moDon(x, doi, phep);
     }
@@ -455,17 +455,85 @@
     $('#tao').onclick = () => taoDon(d);
   }
 
+  // ---------- Lịch nghỉ của đơn vị, cho người duyệt nhìn tổng thể ----------
+  const congNgay = (iso, n) => { const t = new Date(iso + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+  const thu = iso => new Date(iso + 'T00:00:00Z').getUTCDay(), TEN_THU = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+  const ngayGon = iso => iso.slice(8) + '/' + iso.slice(5, 7);
+  const ngayNghiChung = (l, iso) => !(thu(iso) % 6) || l.le.some(x => x.tu <= iso && iso <= x.den);
+  const nguong = g => Math.max(2, Math.ceil(g.nguoi.length / 3));          // từ 1/3 đơn vị nghỉ cùng ngày thì báo đỏ
+  /** Ai nghỉ ngày này: đã duyệt và đang chờ; bo = mã đơn không tính */
+  const aiNghi = (g, iso, bo) => {
+    const kq = { duyet: [], cho: [] };
+    g.nguoi.forEach(n => {
+      const ds = n.don.filter(x => x.id !== bo && x.tu <= iso && iso <= x.den);
+      if (!ds.length) return;
+      const c = ds.every(x => x.cho), b = ds.length === 1 && ds[0].buoi ? ` (${ds[0].buoi === 'SANG' ? 'sáng' : 'chiều'})` : '';
+      kq[c ? 'cho' : 'duyet'].push({ ma: n.ma, ten: n.ten + b });
+    });
+    return kq;
+  };
+  /** Ngày đông nhất trong thời gian của đơn, để người duyệt cân nhắc */
+  function xemTrung(l, x) {
+    const g = l.nhom.find(k => k.nguoi.some(n => n.ma === x.ma));
+    if (!g) return null;
+    let nhat = null;
+    for (let i = x.tu, n = 0; i <= x.den && n < 400; i = congNgay(i, 1), n++) {
+      if (ngayNghiChung(l, i)) continue;
+      const a = aiNghi(g, i, x.id); a.duyet = a.duyet.filter(y => y.ma !== x.ma); a.cho = a.cho.filter(y => y.ma !== x.ma); a.ngay = i;
+      if (!nhat || a.duyet.length > nhat.duyet.length || a.duyet.length === nhat.duyet.length && a.cho.length > nhat.cho.length) nhat = a;
+    }
+    if (!nhat) return null;
+    const so = nhat.duyet.length, ten = ds => ds.map(y => esc(y.ten)).join(', '), sau = `Nếu đồng ý: ${so + 1}/${g.nguoi.length} người nghỉ`;
+    const cho = nhat.cho.length ? `<div>Đang chờ duyệt: ${ten(nhat.cho)}</div>` : '';
+    return { lop: so && so + 1 >= nguong(g) ? 'xau' : 'tot', chu: so ? `<b>Ngày ${ngayGon(nhat.ngay)} đã có ${so} người nghỉ</b><div>${ten(nhat.duyet)}</div>${cho}<div>${sau}</div>` : `<b>${nhat.cho.length ? 'Chưa có ai được duyệt nghỉ' : 'Không trùng ai'}</b>${cho}<div>${sau}</div>` };
+  }
+  /** Ba ô tóm tắt trên lịch; cách đếm giống dòng "Số người nghỉ" của lịch, tính cả đơn đang chờ */
+  function oTomTat(l, g, cho, nhieu) {
+    const dem = i => { const a = ngayNghiChung(l, i) ? { duyet: [], cho: [] } : aiNghi(g, i); return { i, n: a.duyet.length + a.cho.length, c: a.cho.length }; };
+    const nay = dem(l.homNay), nhat = [...Array(21)].map((_, k) => dem(congNgay(l.homNay, k))).reduce((a, b) => b.n > a.n ? b : a);
+    const gom = x => x.c ? `gồm ${x.c} đơn chờ duyệt` : '', o = (nhan, gt, phu, lop) => `<div class="the ${lop || ''}"><span class="${lop ? '' : 'phu'}">${nhan}</span><b>${gt}</b>${phu ? `<span class="phu nho">${phu}</span>` : ''}</div>`;
+    const n = cho.filter(x => g.nguoi.some(y => y.ma === x.ma)).length;
+    return `${nhieu ? `<h2>${esc(g.ten)}</h2>` : ''}<div class="so-lon ba">${o('Hôm nay nghỉ', `${nay.n}/${g.nguoi.length}`, gom(nay))}${o('Đông nhất 3 tuần tới', `${nhat.n}/${g.nguoi.length}`, nhat.n ? ['ngày ' + ngayGon(nhat.i), gom(nhat)].filter(Boolean).join(', ') : '')}${o('Đơn chờ duyệt', n, '', n ? 'vang' : '')}</div>`;
+  }
+  function veLich(l, g, dau, moRong) {
+    const ng = [...Array(19)].map((_, i) => congNgay(dau, i)), cuoi = ng[18], tong = g.nguoi.length, nay = l.homNay;
+    const lam = ng.filter(i => !ngayNghiChung(l, i)), dem = Object.fromEntries(lam.map(i => [i, aiNghi(g, i)])), sl = i => dem[i] ? dem[i].duyet.length + dem[i].cho.length : 0, dong = i => sl(i) >= nguong(g);
+    const co = g.nguoi.map(n => ({ n, ds: n.don.filter(x => x.tu <= cuoi && x.den >= dau && lam.some(i => x.tu <= i && i <= x.den)).sort((a, b) => a.tu < b.tu ? -1 : 1) })).filter(x => x.ds.length).sort((a, b) => a.ds[0].tu < b.ds[0].tu ? -1 : a.ds[0].tu > b.ds[0].tu ? 1 : 0);
+    const cot = i => `${ngayNghiChung(l, i) ? 'nghi' : ''}`;
+    const o = (ds, i) => ngayNghiChung(l, i) ? '' : ds.filter(x => x.tu <= i && i <= x.den).map(x => `<span class="ko ${x.cho ? 'treo' : ''} ${x.tu === i || i === dau ? 'dau-ko' : ''} ${x.den === i || i === cuoi ? 'het-ko' : ''} ${x.buoi === 'SANG' ? 'sang' : x.buoi === 'CHIEU' ? 'chieu' : ''}" title="${x.cho ? 'Chờ duyệt' : 'Đã duyệt'}${x.buoi ? ', ' + BUOI[x.buoi] : ''}"></span>`).join('');
+    const coNghi = lam.filter(sl), hien = moRong ? coNghi : coNghi.slice(0, 7);
+    return `<div class="tren"><div><h2>Lịch nghỉ của ${esc(g.ten)}</h2><p class="phu">${ngay(dau)} đến ${ngay(cuoi)}. ${tong} người</p></div><div class="nhom"><button data-lich="-21"${dau <= congNgay(nay, -49) ? ' disabled' : ''}>Trước</button><button data-lich="0">Hôm nay</button><button data-lich="21">Sau</button></div></div>
+      ${co.length ? `<div class="lich-cuon"><table class="lich-bang"><thead><tr><th>Nhân viên</th>${ng.map(i => `<th class="${i === nay ? 'nay' : cot(i)}">${Number(i.slice(8))}<small>${i === nay ? 'Nay' : TEN_THU[thu(i)]}</small></th>`).join('')}</tr></thead>
+        <tbody>${co.map(({ n, ds }) => `<tr><th scope="row">${esc(n.ten)}</th>${ng.map(i => `<td class="${cot(i)}">${o(ds, i)}</td>`).join('')}</tr>`).join('')}</tbody>
+        <tfoot><tr><th scope="row">Số người nghỉ</th>${ng.map(i => `<td class="${cot(i)} ${dong(i) ? 'dong' : ''}">${sl(i) ? sl(i) + '/' + tong : ''}</td>`).join('')}</tr></tfoot></table></div>
+      <div class="chu-thich"><span><i class="ko"></i>Đã duyệt</span><span><i class="ko treo"></i>Chờ duyệt</span><span><i class="do-n"></i>Từ ${nguong(g)} người nghỉ trở lên</span><span>Số người nghỉ tính cả đơn đang chờ</span></div>
+      <div class="lich-ds">${hien.map(i => `<div class="hang ke"><div><b>${TEN_THU[thu(i)]} ${ngayGon(i)}</b><div class="phu nho">${[...dem[i].duyet.map(y => esc(y.ten)), ...dem[i].cho.map(y => esc(y.ten) + ', <span class="nhan-tt v nho">chờ duyệt</span>')].join('; ')}</div></div><span class="nhan-tt ${dong(i) ? 'd' : 'p'}">${sl(i)}/${tong} người</span></div>`).join('')}${coNghi.length > hien.length ? `<button class="rong" data-them>Xem thêm ${coNghi.length - hien.length} ngày</button>` : ''}</div>` : '<p class="phu">Không có ai nghỉ trong thời gian này.</p>'}`;
+  }
+  function ganLich(l) {
+    const dauTuan = congNgay(l.homNay, -((thu(l.homNay) + 6) % 7));
+    app.querySelectorAll('.lich').forEach((s, i) => {
+      let dau = dauTuan, mo = false;
+      const ve1 = () => {
+        s.innerHTML = veLich(l, l.nhom[i], dau, mo);
+        s.querySelectorAll('[data-lich]').forEach(b => { b.onclick = () => { const n = Number(b.dataset.lich); dau = n ? congNgay(dau, n) : dauTuan; mo = false; ve1(); }; });
+        const t = $('[data-them]', s); if (t) t.onclick = () => { mo = true; ve1(); };
+      };
+      ve1();
+    });
+  }
+
   async function duyetNghi(ve) {
     const d = await goi('npDsDuyet'), tat = [...d.cho, ...d.xong], dv = [...new Set(tat.map(x => x.donVi))];
-    ve(trangCon('#/', 'Phê duyệt đơn nghỉ', `${d.cho.length} đơn chờ duyệt`, `${bangThu(d)}<div class="loc"><select id="l-tt" aria-label="Lọc trạng thái">${tuyChon([['CHO', 'Chờ duyệt'], ['', 'Tất cả'], ['DUYET', 'Đã duyệt'], ['TU_CHOI', 'Không đồng ý']], 'CHO')}</select>${dv.length > 1 ? `<select id="l-dv" aria-label="Lọc đơn vị">${tuyChon([['', 'Tất cả đơn vị'], ...dv], '')}</select>` : ''}</div><div id="bang"></div>`));
+    if (d.lich) d.cho.forEach(x => { x.trung = xemTrung(d.lich, x); });
+    ve(trangCon('#/', 'Phê duyệt đơn nghỉ', `${d.cho.length} đơn chờ duyệt`, `${bangThu(d)}${d.lich ? d.lich.nhom.map((g, i, a) => oTomTat(d.lich, g, d.cho, a.length > 1) + '<section class="the lich"></section>').join('') : ''}<div class="loc"><select id="l-tt" aria-label="Lọc trạng thái">${tuyChon([['CHO', 'Chờ duyệt'], ['', 'Tất cả'], ['DUYET', 'Đã duyệt'], ['TU_CHOI', 'Không đồng ý']], 'CHO')}</select>${dv.length > 1 ? `<select id="l-dv" aria-label="Lọc đơn vị">${tuyChon([['', 'Tất cả đơn vị'], ...dv], '')}</select>` : ''}</div><div id="bang"></div>`));
     app.classList.add('rong-trang');
     const veBang = () => {
       const t = $('#l-tt').value, u = $('#l-dv') ? $('#l-dv').value : '';
       const ds = tat.filter(x => (!u || x.donVi === u) && (!t || (t === 'CHO' ? x.trangThai === 'CHO_DUYET' : t === 'TU_CHOI' ? x.trangThai === 'TU_CHOI' : !['CHO_DUYET', 'TU_CHOI', 'DA_HUY'].includes(x.trangThai))));
-      $('#bang').innerHTML = bangDon(ds, true, x => x.trangThai === 'CHO_DUYET' ? [['duyet', 'Đồng ý', 'chinh'], ['tuchoi', 'Không đồng ý', 'nguy'], ['xem', 'Xem']] : [['xem', 'Xem']], t === 'CHO' ? 'Không có đơn nào chờ phê duyệt.' : 'Không có đơn nào.');
+      $('#bang').innerHTML = bangDon(ds, true, x => x.trangThai === 'CHO_DUYET' ? [['duyet', 'Đồng ý', 'chinh'], ['tuchoi', 'Không đồng ý', 'nguy'], ['xem', 'Xem']] : [['xem', 'Xem']], t === 'CHO' ? 'Không có đơn nào chờ phê duyệt.' : 'Không có đơn nào.', t === 'CHO' && !!d.lich);
       ganBang(ds, (x, v) => moDon(x, v, x));
     };
-    app.querySelectorAll('.loc select').forEach(x => { x.onchange = veBang; }); veBang();
+    app.querySelectorAll('.loc select').forEach(x => { x.onchange = veBang; }); veBang(); if (d.lich) ganLich(d.lich);
   }
 
   const chonNamHoc = d => `<div class="o"><label for="namhoc">Năm học</label><select id="namhoc" class="chon-thang">${tuyChon([d.namNay - 1, d.namNay, d.namNay + 1].map(y => [y, tenNam(y)]), d.nam)}</select></div>`;
